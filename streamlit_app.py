@@ -1,4 +1,5 @@
 import av
+import base64
 import cv2
 import difflib
 import joblib
@@ -14,25 +15,240 @@ from wordfreq import top_n_list
 # ==========================================
 # PAGE CONFIG & STATE INITIALIZATION
 # ==========================================
-st.set_page_config(page_title="SigNify - ASL Translator", page_icon="🤟", layout="wide")
+st.set_page_config(
+    page_title="SigNify - Real-Time Gesture Translation",
+    page_icon="logo.png" if os.path.exists("logo.png") else "🤟",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
 
-if "transcript" not in st.session_state:
-    st.session_state.transcript = ""
-if "current_word" not in st.session_state:
-    st.session_state.current_word = ""
-if "confidence" not in st.session_state:
-    st.session_state.confidence = 0
-if "last_gesture" not in st.session_state:
-    st.session_state.last_gesture = "None"
-if "speak_queue" not in st.session_state:
-    st.session_state.speak_queue = ""
+defaults = {
+    "transcript": "",
+    "current_word": "",
+    "confidence": 0,
+    "last_gesture": "Initializing System",
+    "speak_queue": "",
+    "beep_freq": 0,
+}
+for key, val in defaults.items():
+    if key not in st.session_state:
+        st.session_state[key] = val
+
+# ==========================================
+# HELPER: BASE64 IMAGE LOADER FOR HTML/CSS
+# ==========================================
+def get_base64_img(path):
+    if not os.path.exists(path):
+        return ""
+    with open(path, "rb") as f:
+        return base64.b64encode(f.read()).decode()
+
+logo_b64 = get_base64_img("logo.png")
+
+# ==========================================
+# CUSTOM GLASSMORPHISM CSS (PORTED FROM style.css)
+# ==========================================
+st.markdown(
+    """
+    <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+
+    :root {
+        --bg-color: #0b0e17;
+        --card-bg: rgba(20, 26, 43, 0.75);
+        --border-color: rgba(0, 230, 118, 0.18);
+        --border-hover: rgba(0, 230, 118, 0.45);
+        --accent-color: #00e676;
+        --accent-blue: #00b0ff;
+        --text-main: #ffffff;
+        --text-muted: #8b9bb4;
+    }
+
+    html, body, [class*="css"], .stApp {
+        font-family: 'Inter', sans-serif !important;
+        background-color: var(--bg-color) !important;
+        color: var(--text-main) !important;
+    }
+
+    /* Hide default Streamlit top header & footer */
+    header[data-testid="stHeader"] {
+        background: transparent !important;
+    }
+    footer {visibility: hidden;}
+
+    .block-container {
+        padding-top: 1.5rem !important;
+        padding-bottom: 2rem !important;
+        max-width: 1120px !important;
+    }
+
+    /* Sidebar Styling */
+    section[data-testid="stSidebar"] {
+        background-color: rgba(15, 20, 32, 0.95) !important;
+        border-right: 1px solid rgba(255, 255, 255, 0.06) !important;
+    }
+
+    .window-dots {
+        display: flex;
+        gap: 7px;
+        margin-bottom: 18px;
+    }
+    .dot { width: 11px; height: 11px; border-radius: 50%; display: inline-block; }
+    .dot.red { background: #ff5f56; }
+    .dot.yellow { background: #ffbd2e; }
+    .dot.green { background: #27c93f; }
+
+    /* Brand Header */
+    .app-header {
+        margin-bottom: 20px;
+    }
+    .header-brand-title {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+    }
+    .header-logo {
+        width: 40px;
+        height: 40px;
+        object-fit: contain;
+        border-radius: 8px;
+        filter: drop-shadow(0 0 8px rgba(0, 230, 118, 0.35));
+    }
+    .app-header h1 {
+        font-size: 30px !important;
+        font-weight: 700 !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        background: linear-gradient(90deg, #00e676, #00b0ff);
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+    }
+    .app-header p {
+        color: var(--text-muted);
+        font-size: 14px;
+        margin-top: 4px;
+    }
+
+    /* Glassmorphism Cards */
+    .glass-card {
+        background: var(--card-bg);
+        backdrop-filter: blur(16px);
+        border: 1px solid var(--border-color);
+        border-radius: 16px;
+        padding: 20px;
+        margin-bottom: 16px;
+        transition: border-color 0.3s ease;
+    }
+    .glass-card:hover {
+        border-color: var(--border-hover);
+    }
+    .card-label {
+        font-size: 12px;
+        text-transform: uppercase;
+        color: var(--text-muted);
+        letter-spacing: 0.8px;
+        font-weight: 600;
+        margin-bottom: 10px;
+    }
+
+    /* Transcript Display */
+    .transcript-display {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        min-height: 44px;
+    }
+    .symbol {
+        font-size: 28px;
+        color: var(--accent-color);
+        font-weight: bold;
+    }
+    .transcript-text {
+        font-size: 24px;
+        font-weight: 700;
+        color: #ffffff;
+        letter-spacing: 0.5px;
+        word-break: break-word;
+    }
+    .transcript-subtext {
+        font-size: 12px;
+        color: var(--text-muted);
+        margin-top: 8px;
+    }
+
+    /* SVG Circular Confidence Ring */
+    .analytics-card {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        text-align: center;
+    }
+    .gauge-wrapper {
+        position: relative;
+        width: 120px;
+        height: 120px;
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        margin: 10px auto 16px auto;
+    }
+    .confidence-ring {
+        transform: rotate(-90deg);
+    }
+    .ring-bg {
+        fill: none;
+        stroke: rgba(255, 255, 255, 0.06);
+        stroke-width: 8;
+    }
+    .ring-fill {
+        fill: none;
+        stroke: #00e676;
+        stroke-width: 8;
+        stroke-dasharray: 314.16;
+        stroke-linecap: round;
+        transition: stroke-dashoffset 0.3s ease;
+    }
+    .gauge-value {
+        position: absolute;
+        font-size: 22px;
+        font-weight: 700;
+        color: #ffffff;
+    }
+    .status-badge {
+        background: rgba(0, 230, 118, 0.1);
+        color: var(--accent-color);
+        border: 1px solid rgba(0, 230, 118, 0.25);
+        padding: 8px 16px;
+        border-radius: 20px;
+        font-size: 13px;
+        font-weight: 500;
+        width: 100%;
+    }
+
+    /* Streamlit Button Overrides to Match Glass UI */
+    div.stButton > button {
+        background: rgba(255, 255, 255, 0.05) !important;
+        color: #ffffff !important;
+        border: 1px solid rgba(255, 255, 255, 0.12) !important;
+        border-radius: 10px !important;
+        font-weight: 600 !important;
+        transition: all 0.2s ease !important;
+    }
+    div.stButton > button:hover {
+        border-color: #00e676 !important;
+        color: #00e676 !important;
+        background: rgba(0, 230, 118, 0.1) !important;
+    }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
 
 # ==========================================
 # CACHED MODELS & DICTIONARY
 # ==========================================
 @st.cache_resource
 def load_assets():
-    # Support both underscore and hyphen filenames
     pkl_path = "gesture_model.pkl" if os.path.exists("gesture_model.pkl") else "gesture-model.pkl"
     clf = joblib.load(pkl_path)
 
@@ -66,7 +282,7 @@ def get_word_suggestions(prefix, top_k=3):
     return list(dict.fromkeys(exact_matches + close_matches))[:top_k]
 
 # ==========================================
-# EXACT FEATURE EXTRACTION FROM CLI APP
+# FEATURE EXTRACTION PIPELINE
 # ==========================================
 def extract_features(landmarks, img_w, img_h):
     coords = np.array([[lm.x, lm.y, lm.z] for lm in landmarks])
@@ -100,26 +316,48 @@ def extract_features(landmarks, img_w, img_h):
     return np.hstack((raw_features, extra_features)).reshape(1, -1)
 
 # ==========================================
-# GESTURE REFERENCE MODAL (@st.dialog)
+# ASL GESTURE REFERENCE MODAL (2 TABS)
 # ==========================================
-@st.dialog("ASL Gesture Reference Guide", width="large")
+@st.dialog("🖐️ ASL Gesture Reference", width="large")
 def show_gestures_modal():
-    if os.path.exists("asl_reference.png"):
-        st.image("asl_reference.png", use_container_width=True)
-    else:
-        st.info("Upload 'asl_reference.png' to your GitHub repo to display your custom ASL chart here.")
+    tab_letters, tab_digits = st.tabs(["A – Z (Letters)", "0 – 9 (Digits)"])
+
+    with tab_letters:
+        if os.path.exists("asl_sign_language_letters.jpg"):
+            st.image("asl_sign_language_letters.jpg", use_container_width=True)
+        else:
+            st.warning("Upload `asl_sign_language_letters.jpg` to your GitHub repo to view the letters chart.")
+
+    with tab_digits:
+        if os.path.exists("digits_sign_language.jpg"):
+            st.image("digits_sign_language.jpg", use_container_width=True)
+        else:
+            st.warning("Upload `digits_sign_language.jpg` to your GitHub repo to view the digits chart.")
 
 # ==========================================
-# SIDEBAR CONTROLS
+# SIDEBAR NAVIGATION (MAC DOTS + GESTURES + CONTROLS)
 # ==========================================
 with st.sidebar:
-    st.title("🤟 SigNify")
-    st.caption("AI-based Real-Time Sign Language to Speech Translation")
-    st.divider()
+    st.markdown(
+        """
+        <div class="window-dots">
+            <span class="dot red"></span>
+            <span class="dot yellow"></span>
+            <span class="dot green"></span>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    if logo_b64:
+        st.markdown(
+            f'<div style="text-align:center; margin-bottom:14px;"><img src="data:image/png;base64,{logo_b64}" width="64" style="border-radius:12px;"></div>',
+            unsafe_allow_html=True,
+        )
 
-    if st.button("🖐️ View ASL Gestures Guide", use_container_width=True):
+    if st.button("🖐️ Gestures Reference", use_container_width=True):
         show_gestures_modal()
 
+    st.divider()
     mode_choice = st.selectbox(
         "Recognition Mode",
         ["All Gestures (A-Z, 0-9)", "Letters & Symbols (A-Z)", "Numbers & Symbols (0-9)"],
@@ -127,9 +365,8 @@ with st.sidebar:
     conf_threshold = st.slider("Confidence Threshold", 0.20, 0.90, 0.45, 0.05)
     confirm_frames = st.slider("Hold Frames to Confirm", 3, 15, 6, 1)
 
-# Filter allowed classes based on mode
 letters_set = {chr(i) for i in range(97, 123)}
-numbers_set = {str(i) for i in range(10)}  # 0-9 only
+numbers_set = {str(i) for i in range(11)}
 symbols_set = {"space", "del", "."}
 
 if "Letters" in mode_choice:
@@ -140,12 +377,38 @@ else:
     allowed_classes = (letters_set | numbers_set | symbols_set) & set(clf.classes_)
 
 # ==========================================
+# APP HEADER (LOGO + GRADIENT TITLE)
+# ==========================================
+logo_html = f'<img src="data:image/png;base64,{logo_b64}" alt="SigNify Logo" class="header-logo">' if logo_b64 else ""
+st.markdown(
+    f"""
+    <header class="app-header">
+        <div class="header-brand-title">
+            {logo_html}
+            <h1>SigNify</h1>
+        </div>
+        <p>AI based Real-Time Sign Language to Speech Translation</p>
+    </header>
+    """,
+    unsafe_allow_html=True,
+)
+
+# ==========================================
 # THREAD-SAFE VIDEO PROCESSOR
 # ==========================================
 if "result_queue" not in st.session_state:
     st.session_state.result_queue = queue.Queue()
 
 result_queue = st.session_state.result_queue
+
+HAND_CONNECTIONS = [
+    (0, 1), (1, 2), (2, 3), (3, 4),
+    (0, 5), (5, 6), (6, 7), (7, 8),
+    (5, 9), (9, 10), (10, 11), (11, 12),
+    (9, 13), (13, 14), (14, 15), (15, 16),
+    (13, 17), (17, 18), (18, 19), (19, 20),
+    (0, 17),
+]
 
 class VideoProcessor:
     def __init__(self):
@@ -164,9 +427,13 @@ class VideoProcessor:
 
         if result.hand_landmarks:
             landmarks = result.hand_landmarks[0]
-            for lm in landmarks:
-                cx, cy = int(lm.x * w), int(lm.y * h)
-                cv2.circle(img, (cx, cy), 4, (0, 230, 118), -1)
+            pts = [(int(lm.x * w), int(lm.y * h)) for lm in landmarks]
+
+            # Draw green skeleton lines & red joint dots (matching main.js)
+            for start_idx, end_idx in HAND_CONNECTIONS:
+                cv2.line(img, pts[start_idx], pts[end_idx], (0, 255, 0), 2)
+            for cx, cy in pts:
+                cv2.circle(img, (cx, cy), 4, (0, 0, 255), -1)
 
             features = extract_features(landmarks, w, h)
             probabilities = clf.predict_proba(features)[0]
@@ -178,16 +445,7 @@ class VideoProcessor:
                 max_prob = float(np.max(filtered_probs))
                 detected = str(filtered_classes[np.argmax(filtered_probs)]).lower()
 
-                if max_prob > conf_threshold:
-                    cv2.putText(
-                        img,
-                        f"{detected.upper()} ({max_prob * 100:.0f}%)",
-                        (20, 45),
-                        cv2.FONT_HERSHEY_SIMPLEX,
-                        1.0,
-                        (0, 230, 118),
-                        2,
-                    )
+                if max_prob >= conf_threshold:
                     if detected == self.candidate:
                         self.counter += 1
                     else:
@@ -199,24 +457,32 @@ class VideoProcessor:
                         self.last_appended = detected
                         confirmed_gesture = detected
 
-                    result_queue.put({"prob": int(max_prob * 100), "gesture": detected, "confirmed": confirmed_gesture})
+                    result_queue.put({
+                        "prob": int(max_prob * 100),
+                        "status": f"Gesture: {detected.upper()}",
+                        "confirmed": confirmed_gesture,
+                    })
                 else:
                     self.counter = 0
-                    result_queue.put({"prob": int(max_prob * 100), "gesture": "Uncertain", "confirmed": None})
+                    result_queue.put({
+                        "prob": int(max_prob * 100),
+                        "status": "Scanning...",
+                        "confirmed": None,
+                    })
         else:
             self.last_appended = None
             self.candidate = None
             self.counter = 0
-            result_queue.put({"prob": 0, "gesture": "No Hand", "confirmed": None})
+            result_queue.put({"prob": 0, "status": "No Hand Detected", "confirmed": None})
 
         return av.VideoFrame.from_ndarray(img, format="bgr24")
 
 # ==========================================
-# MAIN DASHBOARD LAYOUT
+# DASHBOARD GRID (LEFT: VIDEO + SUGGESTIONS + TRANSCRIPT | RIGHT: GAUGE + CONTROLS)
 # ==========================================
-col_cam, col_stats = st.columns([2, 1])
+left_col, right_col = st.columns([2, 1], gap="large")
 
-with col_cam:
+with left_col:
     webrtc_streamer(
         key="signify-stream",
         mode=WebRtcMode.SENDRECV,
@@ -226,75 +492,132 @@ with col_cam:
         async_processing=True,
     )
 
-# Live-updating UI fragment (polls thread queue every 0.4s)
 @st.fragment(run_every=0.4)
 def live_dashboard_panel():
     while not result_queue.empty():
         data = result_queue.get_nowait()
         st.session_state.confidence = data["prob"]
-        st.session_state.last_gesture = data["gesture"]
+        st.session_state.last_gesture = data["status"]
 
         confirmed = data["confirmed"]
         if confirmed:
             if confirmed == "del":
+                st.session_state.beep_freq = 440
                 if st.session_state.current_word:
                     st.session_state.current_word = st.session_state.current_word[:-1]
                 elif st.session_state.transcript:
                     st.session_state.transcript = st.session_state.transcript[:-1]
             elif confirmed == "space":
+                st.session_state.beep_freq = 660
                 if st.session_state.current_word:
                     st.session_state.transcript += st.session_state.current_word + " "
                     st.session_state.current_word = ""
             elif confirmed == ".":
+                st.session_state.beep_freq = 1200
                 if st.session_state.current_word:
                     st.session_state.transcript += st.session_state.current_word + ". "
                     st.session_state.current_word = ""
                 st.session_state.speak_queue = st.session_state.transcript
             else:
+                st.session_state.beep_freq = 880
                 st.session_state.current_word += confirmed.upper()
 
-    with col_stats:
-        st.subheader("Gesture Confidence")
-        st.metric(label=f"Detected: {st.session_state.last_gesture.upper()}", value=f"{st.session_state.confidence}%")
-        st.progress(st.session_state.confidence / 100.0)
+    # LEFT COLUMN: Word Suggestions + Transcript Glass Cards
+    with left_col:
+        st.markdown('<div class="glass-card"><div class="card-label">💡 Word Suggestions</div>', unsafe_allow_html=True)
+        suggestions = get_word_suggestions(st.session_state.current_word, top_k=3)
+        if suggestions:
+            s_cols = st.columns(len(suggestions))
+            for idx, word in enumerate(suggestions):
+                if s_cols[idx].button(word, key=f"sug_{idx}", use_container_width=True):
+                    st.session_state.transcript += word + " "
+                    st.session_state.current_word = ""
+                    st.session_state.beep_freq = 1000
+                    st.rerun()
+        else:
+            st.markdown('<span style="font-size:13px; color:#8b9bb4;">Suggestions will appear here as you sign...</span>', unsafe_allow_html=True)
+        st.markdown("</div>", unsafe_allow_html=True)
+
+        full_display = f"{st.session_state.transcript}{st.session_state.current_word}"
+        subtext = (
+            f"Translating active input: {st.session_state.current_word}"
+            if st.session_state.current_word
+            else "Translating active inputs..."
+        )
+        st.markdown(
+            f"""
+            <div class="glass-card">
+                <div class="card-label">📝 Transcript</div>
+                <div class="transcript-display">
+                    <span class="symbol">»</span>
+                    <div class="transcript-text">{full_display}</div>
+                </div>
+                <div class="transcript-subtext">{subtext}</div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+    # RIGHT COLUMN: SVG Circular Confidence Ring + Status Badge + Action Buttons
+    with right_col:
+        conf = st.session_state.confidence
+        circumference = 314.16
+        offset = circumference - ((conf / 100.0) * circumference)
+
+        st.markdown(
+            f"""
+            <div class="glass-card analytics-card">
+                <div class="card-label">Gesture Confidence</div>
+                <div class="gauge-wrapper">
+                    <svg class="confidence-ring" width="120" height="120">
+                        <circle class="ring-bg" cx="60" cy="60" r="50"></circle>
+                        <circle class="ring-fill" cx="60" cy="60" r="50" style="stroke-dashoffset: {offset:.2f};"></circle>
+                    </svg>
+                    <div class="gauge-value">{conf}%</div>
+                </div>
+                <div class="status-badge">🖐️ {st.session_state.last_gesture}</div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+        if st.button("🔊 Speak Transcript", use_container_width=True):
+            st.session_state.speak_queue = full_display
 
         if st.button("🗑️ Clear Text", use_container_width=True):
             st.session_state.transcript = ""
             st.session_state.current_word = ""
+            st.session_state.beep_freq = 400
             st.rerun()
 
-    st.subheader("💡 Word Suggestions")
-    suggestions = get_word_suggestions(st.session_state.current_word, top_k=3)
-    if suggestions:
-        s_cols = st.columns(len(suggestions))
-        for idx, word in enumerate(suggestions):
-            if s_cols[idx].button(word, key=f"sug_{idx}", use_container_width=True):
-                st.session_state.transcript += word + " "
-                st.session_state.current_word = ""
-                st.rerun()
-    else:
-        st.caption("Suggestions will appear here as you sign...")
+    # Browser Audio Beep + Web Speech API Synthesis
+    js_snippets = ""
+    if st.session_state.beep_freq > 0:
+        freq = st.session_state.beep_freq
+        st.session_state.beep_freq = 0
+        js_snippets += f"""
+        try {{
+            const ctx = new (window.AudioContext || window.webkitAudioContext)();
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.frequency.value = {freq};
+            gain.gain.setValueAtTime(0.12, ctx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.08);
+            osc.connect(gain); gain.connect(ctx.destination);
+            osc.start(); osc.stop(ctx.currentTime + 0.08);
+        }} catch(e) {{}}
+        """
 
-    st.subheader("📝 Transcript")
-    full_display = f"{st.session_state.transcript}{st.session_state.current_word}"
-    st.text_area("Active Translation", value=full_display, height=100, disabled=True, label_visibility="collapsed")
-
-    if st.button("🔊 Speak Transcript"):
-        st.session_state.speak_queue = full_display
-
-    # Browser Text-to-Speech trigger
     if st.session_state.speak_queue.strip():
         text_to_read = st.session_state.speak_queue.replace('"', '\\"')
         st.session_state.speak_queue = ""
-        components.html(
-            f"""
-            <script>
-                window.speechSynthesis.cancel();
-                const msg = new SpeechSynthesisUtterance("{text_to_read}");
-                window.speechSynthesis.speak(msg);
-            </script>
-            """,
-            height=0,
-        )
+        js_snippets += f"""
+        window.speechSynthesis.cancel();
+        const msg = new SpeechSynthesisUtterance("{text_to_read}");
+        window.speechSynthesis.speak(msg);
+        """
+
+    if js_snippets:
+        components.html(f"<script>{js_snippets}</script>", height=0)
 
 live_dashboard_panel()
