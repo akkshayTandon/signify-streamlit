@@ -26,7 +26,7 @@ defaults = {
     "transcript": "",
     "current_word": "",
     "confidence": 0,
-    "last_gesture": "Initializing System",
+    "last_gesture": "Sign In to Start Translating...",
     "speak_queue": "",
     "beep_freq": 0,
 }
@@ -70,7 +70,6 @@ st.markdown(
         color: var(--text-main) !important;
     }
 
-    /* Hide default Streamlit top header & footer */
     header[data-testid="stHeader"] {
         background: transparent !important;
     }
@@ -82,7 +81,6 @@ st.markdown(
         max-width: 1120px !important;
     }
 
-    /* Sidebar Styling */
     section[data-testid="stSidebar"] {
         background-color: rgba(15, 20, 32, 0.95) !important;
         border-right: 1px solid rgba(255, 255, 255, 0.06) !important;
@@ -97,6 +95,50 @@ st.markdown(
     .dot.red { background: #ff5f56; }
     .dot.yellow { background: #ffbd2e; }
     .dot.green { background: #27c93f; }
+
+    /* Profile Card in Sidebar */
+    .user-profile-box {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 10px 12px;
+        background: rgba(255, 255, 255, 0.04);
+        border: 1px solid rgba(0, 230, 118, 0.25);
+        border-radius: 12px;
+        margin-bottom: 12px;
+    }
+    .avatar-ring {
+        width: 38px;
+        height: 38px;
+        border-radius: 50%;
+        padding: 2px;
+        background: linear-gradient(135deg, #00e676, #2979ff);
+        flex-shrink: 0;
+    }
+    .avatar-ring img {
+        width: 100%;
+        height: 100%;
+        border-radius: 50%;
+        object-fit: cover;
+    }
+    .user-meta {
+        overflow: hidden;
+    }
+    .user-name {
+        font-size: 13px;
+        font-weight: 600;
+        color: #ffffff;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+        overflow: hidden;
+    }
+    .user-email {
+        font-size: 11px;
+        color: #8b9bb4;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+        overflow: hidden;
+    }
 
     /* Brand Header */
     .app-header {
@@ -149,6 +191,21 @@ st.markdown(
         letter-spacing: 0.8px;
         font-weight: 600;
         margin-bottom: 10px;
+    }
+
+    /* Locked Camera Overlay Card */
+    .locked-cam-card {
+        background: rgba(15, 20, 32, 0.9);
+        border: 1px dashed rgba(0, 230, 118, 0.35);
+        border-radius: 16px;
+        height: 340px;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        align-items: center;
+        text-align: center;
+        padding: 24px;
+        margin-bottom: 16px;
     }
 
     /* Transcript Display */
@@ -225,7 +282,6 @@ st.markdown(
         width: 100%;
     }
 
-    /* Streamlit Button Overrides to Match Glass UI */
     div.stButton > button {
         background: rgba(255, 255, 255, 0.05) !important;
         color: #ffffff !important;
@@ -243,6 +299,24 @@ st.markdown(
     """,
     unsafe_allow_html=True,
 )
+
+# ==========================================
+# SAFE AUTH CHECK (FALLS BACK GRACEFULLY IF SECRETS UNSET)
+# ==========================================
+def check_auth_state():
+    try:
+        is_logged_in = bool(getattr(st.user, "is_logged_in", False))
+        user_info = {
+            "name": getattr(st.user, "name", "User"),
+            "email": getattr(st.user, "email", ""),
+            "picture": getattr(st.user, "picture", ""),
+        }
+        return True, is_logged_in, user_info
+    except Exception:
+        # Secrets [auth] not configured yet; fail safely without crashing
+        return False, False, {}
+
+auth_configured, is_logged_in, current_user = check_auth_state()
 
 # ==========================================
 # CACHED MODELS & DICTIONARY
@@ -335,7 +409,7 @@ def show_gestures_modal():
             st.warning("Upload `digits_sign_language.jpg` to your GitHub repo to view the digits chart.")
 
 # ==========================================
-# SIDEBAR NAVIGATION (MAC DOTS + GESTURES + CONTROLS)
+# SIDEBAR NAVIGATION (MAC DOTS + GESTURES + CONTROLS + GOOGLE PROFILE)
 # ==========================================
 with st.sidebar:
     st.markdown(
@@ -364,6 +438,31 @@ with st.sidebar:
     )
     conf_threshold = st.slider("Confidence Threshold", 0.20, 0.90, 0.45, 0.05)
     confirm_frames = st.slider("Hold Frames to Confirm", 3, 15, 6, 1)
+
+    st.divider()
+    # Google Account Profile & Sign-In / Sign-Out Section
+    if auth_configured:
+        if is_logged_in:
+            avatar_url = current_user.get("picture") or "https://www.gravatar.com/avatar/?d=mp"
+            st.markdown(
+                f"""
+                <div class="user-profile-box">
+                    <div class="avatar-ring"><img src="{avatar_url}" alt="Avatar"></div>
+                    <div class="user-meta">
+                        <div class="user-name">{current_user.get("name")}</div>
+                        <div class="user-email">{current_user.get("email")}</div>
+                    </div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+            if st.button("🚪 Sign Out", use_container_width=True):
+                st.logout()
+        else:
+            if st.button("🔐 Sign In with Google", use_container_width=True):
+                st.login()
+    else:
+        st.caption("Add `[auth]` in Streamlit Secrets to enable Google Sign-In.")
 
 letters_set = {chr(i) for i in range(97, 123)}
 numbers_set = {str(i) for i in range(11)}
@@ -429,7 +528,6 @@ class VideoProcessor:
             landmarks = result.hand_landmarks[0]
             pts = [(int(lm.x * w), int(lm.y * h)) for lm in landmarks]
 
-            # Draw green skeleton lines & red joint dots (matching main.js)
             for start_idx, end_idx in HAND_CONNECTIONS:
                 cv2.line(img, pts[start_idx], pts[end_idx], (0, 255, 0), 2)
             for cx, cy in pts:
@@ -478,19 +576,36 @@ class VideoProcessor:
         return av.VideoFrame.from_ndarray(img, format="bgr24")
 
 # ==========================================
-# DASHBOARD GRID (LEFT: VIDEO + SUGGESTIONS + TRANSCRIPT | RIGHT: GAUGE + CONTROLS)
+# DASHBOARD GRID (GATED BY GOOGLE SIGN-IN)
 # ==========================================
 left_col, right_col = st.columns([2, 1], gap="large")
 
 with left_col:
-    webrtc_streamer(
-        key="signify-stream",
-        mode=WebRtcMode.SENDRECV,
-        video_processor_factory=VideoProcessor,
-        media_stream_constraints={"video": True, "audio": False},
-        rtc_configuration={"iceServers": [{"urls": ["stun:stun.l.google.com:19302"]}]},
-        async_processing=True,
-    )
+    if is_logged_in:
+        webrtc_streamer(
+            key="signify-stream",
+            mode=WebRtcMode.SENDRECV,
+            video_processor_factory=VideoProcessor,
+            media_stream_constraints={"video": True, "audio": False},
+            rtc_configuration={"iceServers": [{"urls": ["stun:stun.l.google.com:19302"]}]},
+            async_processing=True,
+        )
+    else:
+        st.markdown(
+            """
+            <div class="locked-cam-card">
+                <div style="font-size: 42px; margin-bottom: 12px;">🔒</div>
+                <h3 style="color: #ffffff; margin-bottom: 6px;">Sign In Required</h3>
+                <p style="color: #8b9bb4; font-size: 14px; max-width: 340px;">
+                    Sign in with your Google account to unlock the live camera and start translating ASL gestures.
+                </p>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+        if auth_configured:
+            if st.button("🔐 Sign In with Google to Start", key="main_login_btn", use_container_width=True):
+                st.login()
 
 @st.fragment(run_every=0.4)
 def live_dashboard_panel():
@@ -522,7 +637,6 @@ def live_dashboard_panel():
                 st.session_state.beep_freq = 880
                 st.session_state.current_word += confirmed.upper()
 
-    # LEFT COLUMN: Word Suggestions + Transcript Glass Cards
     with left_col:
         st.markdown('<div class="glass-card"><div class="card-label">💡 Word Suggestions</div>', unsafe_allow_html=True)
         suggestions = get_word_suggestions(st.session_state.current_word, top_k=3)
@@ -558,11 +672,17 @@ def live_dashboard_panel():
             unsafe_allow_html=True,
         )
 
-    # RIGHT COLUMN: SVG Circular Confidence Ring + Status Badge + Action Buttons
     with right_col:
         conf = st.session_state.confidence
         circumference = 314.16
         offset = circumference - ((conf / 100.0) * circumference)
+
+        if not is_logged_in:
+            status_label = "Sign In to Start Translating..."
+        elif st.session_state.last_gesture == "Sign In to Start Translating...":
+            status_label = f"Welcome, {current_user.get('name', 'User')}!"
+        else:
+            status_label = st.session_state.last_gesture
 
         st.markdown(
             f"""
@@ -575,7 +695,7 @@ def live_dashboard_panel():
                     </svg>
                     <div class="gauge-value">{conf}%</div>
                 </div>
-                <div class="status-badge">🖐️ {st.session_state.last_gesture}</div>
+                <div class="status-badge">🖐️ {status_label}</div>
             </div>
             """,
             unsafe_allow_html=True,
@@ -590,7 +710,6 @@ def live_dashboard_panel():
             st.session_state.beep_freq = 400
             st.rerun()
 
-    # Browser Audio Beep + Web Speech API Synthesis
     js_snippets = ""
     if st.session_state.beep_freq > 0:
         freq = st.session_state.beep_freq
