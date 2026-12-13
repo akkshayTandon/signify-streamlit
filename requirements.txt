@@ -8,3 +8,4 @@ joblib
 numpy
 wordfreq
 Authlib
+httpx
